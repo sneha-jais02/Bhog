@@ -73,6 +73,74 @@ enum class SubscriptionStatus(val label: String) {
     }
 }
 
+val ALL_WEEKDAYS: List<String> = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+val WEEKDAY_CODES: List<String> = listOf("MON", "TUE", "WED", "THU", "FRI")
+val WEEKEND_CODES: List<String> = listOf("SAT", "SUN")
+
+fun weekdayShortLetter(code: String): String = when (code) {
+    "MON" -> "M"
+    "TUE" -> "T"
+    "WED" -> "W"
+    "THU" -> "T"
+    "FRI" -> "F"
+    "SAT" -> "S"
+    "SUN" -> "S"
+    else -> code.take(1)
+}
+
+fun weekdayDisplayLabel(code: String): String = when (code) {
+    "MON" -> "Mon"
+    "TUE" -> "Tue"
+    "WED" -> "Wed"
+    "THU" -> "Thu"
+    "FRI" -> "Fri"
+    "SAT" -> "Sat"
+    "SUN" -> "Sun"
+    else -> code
+}
+
+fun weekdayFullName(code: String): String = when (code) {
+    "MON" -> "Monday"
+    "TUE" -> "Tuesday"
+    "WED" -> "Wednesday"
+    "THU" -> "Thursday"
+    "FRI" -> "Friday"
+    "SAT" -> "Saturday"
+    "SUN" -> "Sunday"
+    else -> code
+}
+
+fun normalizeDeliveryDays(days: List<String>): List<String> {
+    val clean = days.map { it.uppercase(Locale.US) }.filter { it in ALL_WEEKDAYS }.toSet()
+    return ALL_WEEKDAYS.filter { it in clean }
+}
+
+fun detectFrequencyFromDays(days: List<String>): SubscriptionFrequency {
+    val norm = normalizeDeliveryDays(days)
+    return when {
+        norm.size == 7 -> SubscriptionFrequency.DAILY
+        norm == WEEKDAY_CODES -> SubscriptionFrequency.WEEKDAYS
+        norm == WEEKEND_CODES -> SubscriptionFrequency.WEEKENDS
+        else -> SubscriptionFrequency.CUSTOM
+    }
+}
+
+enum class SubscriptionFrequency(
+    val label: String,
+    val subtitle: String,
+    val defaultDays: List<String>,
+) {
+    DAILY("Daily", "Every day", ALL_WEEKDAYS),
+    WEEKDAYS("Weekdays", "Mon – Fri", WEEKDAY_CODES),
+    WEEKENDS("Weekends", "Sat – Sun", WEEKEND_CODES),
+    CUSTOM("Custom", "Pick days", listOf("MON", "WED", "FRI"));
+
+    companion object {
+        fun fromRaw(raw: String?): SubscriptionFrequency =
+            entries.firstOrNull { it.name == raw } ?: DAILY
+    }
+}
+
 enum class TicketStatus(val label: String) {
     OPEN("Open"),
     IN_PROGRESS("In Progress"),
@@ -97,6 +165,8 @@ data class SiteSettings(
     val servicePincodes: List<String> = listOf("400001", "400050", "400053", "400058", "400069", "400076", "411001", "560001", "221001", "110001"),
     val deliverySlots: List<String> = listOf("5–6 AM", "6–7 AM", "7–8 AM"),
     val contactPhone: String = "+919820010808",
+    val logoKey: String = "ic_bhog_logo",
+    val bannerKey: String = "img_hero_flowers",
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val parsedTheme: BrandThemePreset get() = BrandThemePreset.fromRaw(themePreset)
@@ -216,6 +286,7 @@ data class Order(
     val etaLabel: String? = null,
     val deliveryNote: String? = null,
     val rating: Long = 0L,
+    val subscriptionId: String? = null,
     val sourceType: String = "ONCE",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -253,6 +324,8 @@ data class Subscription(
     val addressText: String = "",
     val pincode: String = "",
     val status: String = SubscriptionStatus.ACTIVE.name,
+    val frequency: String = SubscriptionFrequency.DAILY.name,
+    val deliveryDays: List<String> = ALL_WEEKDAYS,
     val skippedDates: List<String> = emptyList(),
     val deliveredDates: List<String> = emptyList(),
     val startDate: String = "",
@@ -260,6 +333,29 @@ data class Subscription(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val parsedStatus: SubscriptionStatus get() = SubscriptionStatus.fromRaw(status)
+    val parsedFrequency: SubscriptionFrequency get() = SubscriptionFrequency.fromRaw(frequency)
+
+    fun effectiveDeliveryDays(): List<String> {
+        val norm = normalizeDeliveryDays(deliveryDays)
+        return when {
+            norm.isNotEmpty() -> norm
+            parsedFrequency.defaultDays.isNotEmpty() -> parsedFrequency.defaultDays
+            else -> ALL_WEEKDAYS
+        }
+    }
+
+    fun isScheduledForDay(dayCode: String): Boolean =
+        effectiveDeliveryDays().contains(dayCode.uppercase(Locale.US))
+
+    fun scheduleSummary(): String {
+        val days = effectiveDeliveryDays()
+        return when (detectFrequencyFromDays(days)) {
+            SubscriptionFrequency.DAILY -> "Daily"
+            SubscriptionFrequency.WEEKDAYS -> "Weekdays (Mon–Fri)"
+            SubscriptionFrequency.WEEKENDS -> "Weekends (Sat–Sun)"
+            SubscriptionFrequency.CUSTOM -> days.joinToString(", ") { weekdayDisplayLabel(it) }
+        }
+    }
 }
 
 @Keep

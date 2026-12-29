@@ -153,6 +153,15 @@ class BhogRepository(
             val snap = docRef.get().await()
             if (snap.exists()) {
                 val existing = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                if (isBootstrappedAdmin() && existing != null && existing.parsedRole != UserRole.ADMIN) {
+                    docRef.update(
+                        mapOf(
+                            "role" to UserRole.ADMIN.name,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                    return Result.success(existing.copy(role = UserRole.ADMIN.name))
+                }
                 return Result.success(existing ?: UserProfile(userId = uid, displayName = displayName, email = email))
             }
             val role = if (isBootstrappedAdmin()) UserRole.ADMIN.name else UserRole.CUSTOMER.name
@@ -529,57 +538,222 @@ class BhogRepository(
     // --- Daily Subscriptions ---
 
     suspend fun createSubscription(
+        profile: UserProfile,
         product: Product,
         quantity: Int,
         slot: String,
         address: Address,
-    ): Result<Subscription> {
+        frequency: SubscriptionFrequency = SubscriptionFrequency.DAILY,
+        deliveryDays: List<String> = ALL_WEEKDAYS,
+        paymentRequest: PaymentRequest,
+    ): Result<Pair<Subscription, Order>> {
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
-        val ref = db.collection("subscriptions").document()
+        val safeQty = quantity.coerceIn(1, 20)
+        val firstDropTotal = product.pricePaise * safeQty
+        val normalizedDays = normalizeDeliveryDays(deliveryDays).ifEmpty { frequency.defaultDays.ifEmpty { ALL_WEEKDAYS } }
+        val resolvedFreq = detectFrequencyFromDays(normalizedDays)
+
+        if (paymentRequest.method == PaymentMethod.WALLET && profile.walletBalancePaise < firstDropTotal) {
+            return Result.failure(IllegalStateException("Insufficient Bhog Wallet balance. Top up or pay via UPI."))
+        }
+
+        val receipt = paymentGateway.processPayment(paymentRequest.copy(amountPaise = firstDropTotal))
+            .getOrElse { return Result.failure(it) }
+
+        val userRef = db.collection("users").document(uid)
+        val subRef = db.collection("subscriptions").document()
+        val orderRef = db.collection("orders").document()
+        val eventRef = orderRef.collection("events").document()
+        val txRef = userRef.collection("wallet_transactions").document()
         val today = todayIso()
+        val safeImageKey = product.imageKey.trim().take(240).ifBlank { "img_cat_flowers" }
+        val customerName = profile.displayName.ifBlank { currentUserEmail().substringBefore("@").ifBlank { "Devotee" } }.take(80)
+        val summary = "${safeQty}× ${product.name}".take(400)
+        val scheduleLabel = when (resolvedFreq) {
+            SubscriptionFrequency.DAILY -> "Daily"
+            SubscriptionFrequency.WEEKDAYS -> "Weekdays (Mon–Fri)"
+            SubscriptionFrequency.WEEKENDS -> "Weekends (Sat–Sun)"
+            SubscriptionFrequency.CUSTOM -> normalizedDays.joinToString(", ") { weekdayDisplayLabel(it) }
+        }
+
         return try {
-            val payload = mapOf(
-                "userId" to uid,
-                "productId" to product.id.ifBlank { "prod_item" },
-                "productName" to product.name.take(100),
-                "unit" to product.unit.take(40),
-                "imageKey" to product.imageKey.take(80),
-                "pricePaise" to product.pricePaise,
-                "quantity" to quantity.coerceIn(1, 20).toLong(),
-                "slot" to slot.take(40),
-                "area" to address.area.take(80),
-                "addressText" to address.formattedLine().take(300),
-                "pincode" to address.pincode.take(12),
-                "status" to SubscriptionStatus.ACTIVE.name,
-                "skippedDates" to emptyList<String>(),
-                "deliveredDates" to emptyList<String>(),
-                "startDate" to today,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-            ref.set(payload).await()
-            Result.success(
-                Subscription(
-                    id = ref.id,
-                    userId = uid,
-                    productId = product.id,
-                    productName = product.name,
-                    unit = product.unit,
-                    imageKey = product.imageKey,
-                    pricePaise = product.pricePaise,
-                    quantity = quantity.toLong(),
-                    slot = slot,
-                    area = address.area,
-                    addressText = address.formattedLine(),
-                    pincode = address.pincode,
-                    status = SubscriptionStatus.ACTIVE.name,
-                    startDate = today,
+            db.runTransaction { transaction ->
+                var newBalance: Long? = null
+                if (receipt.method == PaymentMethod.WALLET) {
+                    val userSnap = transaction.get(userRef)
+                    val currentBalance = userSnap.getLong("walletBalancePaise") ?: 0L
+                    if (currentBalance < firstDropTotal) {
+                        throw IllegalStateException("Insufficient Bhog Wallet balance.")
+                    }
+                    newBalance = currentBalance - firstDropTotal
+                    transaction.update(
+                        userRef,
+                        mapOf("walletBalancePaise" to newBalance, "updatedAt" to FieldValue.serverTimestamp()),
+                    )
+                }
+
+                val subPayload = mapOf(
+                    "userId" to uid,
+                    "productId" to product.id.ifBlank { "prod_item" },
+                    "productName" to product.name.take(100),
+                    "unit" to product.unit.take(40),
+                    "imageKey" to safeImageKey,
+                    "pricePaise" to product.pricePaise,
+                    "quantity" to safeQty.toLong(),
+                    "slot" to slot.take(40),
+                    "area" to address.area.take(80),
+                    "addressText" to address.formattedLine().take(300),
+                    "pincode" to address.pincode.take(12),
+                    "status" to SubscriptionStatus.ACTIVE.name,
+                    "frequency" to resolvedFreq.name,
+                    "deliveryDays" to normalizedDays,
+                    "skippedDates" to emptyList<String>(),
+                    "deliveredDates" to emptyList<String>(),
+                    "startDate" to today,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
                 )
+                transaction.set(subRef, subPayload)
+
+                val orderPayload = mapOf(
+                    "userId" to uid,
+                    "customerName" to customerName,
+                    "customerPhone" to profile.phone.take(24),
+                    "addressText" to address.formattedLine().take(300),
+                    "area" to address.area.take(80),
+                    "pincode" to address.pincode.take(12),
+                    "slot" to slot.take(40),
+                    "itemsSummary" to summary,
+                    "itemCount" to safeQty.toLong(),
+                    "subtotalPaise" to firstDropTotal,
+                    "deliveryFeePaise" to 0L,
+                    "totalPaise" to firstDropTotal,
+                    "paymentMethod" to receipt.method.name,
+                    "paymentStatus" to receipt.paymentStatus,
+                    "paymentRef" to receipt.paymentRef,
+                    "orderStatus" to OrderStatus.PLACED.name,
+                    "etaLabel" to "First drop · $slot ($scheduleLabel)".take(80),
+                    "deliveryNote" to address.deliveryNote?.take(200),
+                    "rating" to 0L,
+                    "subscriptionId" to subRef.id,
+                    "sourceType" to "SUBSCRIPTION",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ).filterValues { it != null }
+                transaction.set(orderRef, orderPayload)
+
+                transaction.set(
+                    eventRef,
+                    mapOf(
+                        "orderId" to orderRef.id,
+                        "status" to OrderStatus.PLACED.name,
+                        "title" to "Subscription activated",
+                        "note" to "LIVE $scheduleLabel plan · First drop scheduled for $slot · ${receipt.summary}".take(240),
+                        "actorName" to customerName,
+                        "actorRole" to "CUSTOMER",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+
+                if (newBalance != null) {
+                    transaction.set(
+                        txRef,
+                        mapOf(
+                            "userId" to uid,
+                            "type" to "SUBSCRIPTION_DEBIT",
+                            "amountPaise" to firstDropTotal,
+                            "balanceAfterPaise" to newBalance,
+                            "title" to "Sub: ${product.name.take(48)}",
+                            "paymentMethod" to PaymentMethod.WALLET.name,
+                            "paymentRef" to receipt.paymentRef,
+                            "orderId" to orderRef.id,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                        ),
+                    )
+                }
+            }.await()
+
+            val sub = Subscription(
+                id = subRef.id,
+                userId = uid,
+                productId = product.id,
+                productName = product.name,
+                unit = product.unit,
+                imageKey = safeImageKey,
+                pricePaise = product.pricePaise,
+                quantity = safeQty.toLong(),
+                slot = slot,
+                area = address.area,
+                addressText = address.formattedLine(),
+                pincode = address.pincode,
+                status = SubscriptionStatus.ACTIVE.name,
+                frequency = resolvedFreq.name,
+                deliveryDays = normalizedDays,
+                startDate = today,
             )
+            val order = Order(
+                id = orderRef.id,
+                userId = uid,
+                customerName = customerName,
+                customerPhone = profile.phone,
+                addressText = address.formattedLine(),
+                area = address.area,
+                pincode = address.pincode,
+                slot = slot,
+                itemsSummary = summary,
+                itemCount = safeQty.toLong(),
+                subtotalPaise = firstDropTotal,
+                deliveryFeePaise = 0L,
+                totalPaise = firstDropTotal,
+                paymentMethod = receipt.method.name,
+                paymentStatus = receipt.paymentStatus,
+                paymentRef = receipt.paymentRef,
+                orderStatus = OrderStatus.PLACED.name,
+                etaLabel = "First drop · $slot ($scheduleLabel)".take(80),
+                deliveryNote = address.deliveryNote,
+                subscriptionId = subRef.id,
+                sourceType = "SUBSCRIPTION",
+            )
+            Result.success(sub to order)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            handleFirestoreError(e, OperationType.CREATE, subRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSubscriptionDetails(
+        subId: String,
+        quantity: Int,
+        slot: String,
+        frequency: SubscriptionFrequency,
+        deliveryDays: List<String>,
+        address: Address?,
+    ): Result<Unit> {
+        try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val normalizedDays = normalizeDeliveryDays(deliveryDays).ifEmpty { frequency.defaultDays.ifEmpty { ALL_WEEKDAYS } }
+        val resolvedFreq = detectFrequencyFromDays(normalizedDays)
+        val updates = mutableMapOf<String, Any>(
+            "quantity" to quantity.coerceIn(1, 20).toLong(),
+            "slot" to slot.take(40),
+            "frequency" to resolvedFreq.name,
+            "deliveryDays" to normalizedDays,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (address != null) {
+            updates["area"] = address.area.take(80)
+            updates["addressText"] = address.formattedLine().take(300)
+            updates["pincode"] = address.pincode.take(12)
+        }
+        val ref = db.collection("subscriptions").document(subId)
+        return try {
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path)
             Result.failure(e)
         }
     }
@@ -682,6 +856,20 @@ class BhogRepository(
             val cal = Calendar.getInstance()
             cal.add(Calendar.DAY_OF_YEAR, 1)
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        }
+        fun tomorrowDayCode(): String {
+            val cal = Calendar.getInstance()
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+            return when (cal.get(Calendar.DAY_OF_WEEK)) {
+                Calendar.MONDAY -> "MON"
+                Calendar.TUESDAY -> "TUE"
+                Calendar.WEDNESDAY -> "WED"
+                Calendar.THURSDAY -> "THU"
+                Calendar.FRIDAY -> "FRI"
+                Calendar.SATURDAY -> "SAT"
+                Calendar.SUNDAY -> "SUN"
+                else -> "MON"
+            }
         }
     }
 }

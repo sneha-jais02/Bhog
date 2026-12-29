@@ -169,6 +169,8 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
                     "servicePincodes" to settings.servicePincodes.take(50),
                     "deliverySlots" to settings.deliverySlots.take(12),
                     "contactPhone" to settings.contactPhone.trim().take(24),
+                    "logoKey" to settings.logoKey.trim().ifBlank { "ic_bhog_logo" }.take(120),
+                    "bannerKey" to settings.bannerKey.trim().ifBlank { "img_hero_flowers" }.take(120),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -181,7 +183,64 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun updateUserRole(targetUid: String, newRole: UserRole): Result<Unit> {
+    // --- Admin Category Management ---
+
+    suspend fun saveCategory(
+        categoryId: String?,
+        name: String,
+        iconKey: String,
+        imageKey: String,
+        sortOrder: Long,
+        active: Boolean,
+    ): Result<Unit> {
+        val cleanName = name.trim().take(60)
+        if (cleanName.isEmpty()) return Result.failure(IllegalArgumentException("Category name is required."))
+        val safeId = if (categoryId.isNullOrBlank()) {
+            "cat_" + cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(32).ifBlank { System.currentTimeMillis().toString() }
+        } else {
+            categoryId
+        }
+        val ref = db.collection("categories").document(safeId)
+        return try {
+            ref.set(
+                mapOf(
+                    "name" to cleanName,
+                    "iconKey" to iconKey.trim().ifBlank { "flowers" }.take(40),
+                    "imageKey" to imageKey.trim().ifBlank { "img_cat_flowers" }.take(60),
+                    "sortOrder" to sortOrder.coerceIn(0L, 999L),
+                    "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCategory(categoryId: String): Result<Unit> {
+        val ref = db.collection("categories").document(categoryId)
+        return try {
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserRole(targetUid: String, newRole: UserRole, currentUserId: String): Result<Unit> {
+        if (targetUid == currentUserId) {
+            return Result.failure(IllegalStateException("Admin cannot assign or change its own role."))
+        }
+        if (newRole == UserRole.ADMIN) {
+            return Result.failure(IllegalStateException("Admin role cannot be assigned from this screen."))
+        }
         val ref = db.collection("users").document(targetUid)
         return try {
             ref.update(
@@ -212,6 +271,7 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
         subscribable: Boolean,
         vendorId: String,
         vendorName: String,
+        active: Boolean = true,
     ): Result<Unit> {
         val cleanName = name.trim().take(100)
         if (cleanName.length < 2) return Result.failure(IllegalArgumentException("Product name is too short."))
@@ -231,14 +291,14 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
                         "categoryName" to category.name.take(60),
                         "pricePaise" to pricePaise,
                         "unit" to unit.trim().ifBlank { "1 pack" }.take(40),
-                        "imageKey" to imageKey.take(80),
+                        "imageKey" to imageKey.trim().take(240),
                         "keywords" to keywords.trim().take(400),
                         "templeOrigin" to templeOrigin.trim().ifBlank { "Bhog Verified Farm" }.take(120),
                         "vendorId" to vendorId,
                         "vendorName" to vendorName.ifBlank { "Bhog Sanctuary" }.take(80),
                         "stockQty" to stockQty.coerceIn(0L, 100000L),
                         "subscribable" to subscribable,
-                        "active" to true,
+                        "active" to active,
                         "rating" to 4.8,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
@@ -253,11 +313,12 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
                         "categoryName" to category.name.take(60),
                         "pricePaise" to pricePaise,
                         "unit" to unit.trim().ifBlank { "1 pack" }.take(40),
-                        "imageKey" to imageKey.take(80),
+                        "imageKey" to imageKey.trim().take(240),
                         "keywords" to keywords.trim().take(400),
                         "templeOrigin" to templeOrigin.trim().ifBlank { "Bhog Verified Farm" }.take(120),
                         "stockQty" to stockQty.coerceIn(0L, 100000L),
                         "subscribable" to subscribable,
+                        "active" to active,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
@@ -267,6 +328,19 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProduct(productId: String): Result<Unit> {
+        val ref = db.collection("products").document(productId)
+        return try {
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, ref.path)
             Result.failure(e)
         }
     }
@@ -323,7 +397,91 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // --- Support Desk Reply & Instant Wallet Refund ---
+    // --- Support Desk Reply, Reschedule & Instant Wallet Credit ---
+
+    suspend fun rescheduleOrder(
+        order: Order,
+        newSlot: String,
+        etaLabel: String,
+        agentName: String,
+        actorRole: UserRole,
+        note: String,
+    ): Result<Unit> {
+        val orderRef = db.collection("orders").document(order.id)
+        val eventRef = orderRef.collection("events").document()
+        return try {
+            val batch = db.batch()
+            batch.update(
+                orderRef,
+                mapOf(
+                    "slot" to newSlot.take(40),
+                    "etaLabel" to etaLabel.ifBlank { "Rescheduled to $newSlot" }.take(80),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            batch.set(
+                eventRef,
+                mapOf(
+                    "orderId" to order.id,
+                    "status" to order.orderStatus,
+                    "title" to "Delivery rescheduled",
+                    "note" to note.ifBlank { "Moved to $newSlot slot by ${agentName.ifBlank { "Support" }}." }.take(240),
+                    "actorName" to agentName.ifBlank { "Bhog Support" }.take(80),
+                    "actorRole" to actorRole.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, orderRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun creditCustomerWallet(
+        targetUserId: String,
+        amountPaise: Long,
+        reason: String,
+        orderId: String? = null,
+    ): Result<Unit> {
+        if (amountPaise <= 0L) return Result.failure(IllegalArgumentException("Credit amount must be greater than ₹0."))
+        val userRef = db.collection("users").document(targetUserId)
+        val txRef = userRef.collection("wallet_transactions").document()
+        return try {
+            db.runTransaction { transaction ->
+                val snap = transaction.get(userRef)
+                val curBalance = snap.getLong("walletBalancePaise") ?: 0L
+                val newBalance = curBalance + amountPaise
+                transaction.update(
+                    userRef,
+                    mapOf("walletBalancePaise" to newBalance, "updatedAt" to FieldValue.serverTimestamp()),
+                )
+                transaction.set(
+                    txRef,
+                    mapOf(
+                        "userId" to targetUserId,
+                        "type" to "REFUND",
+                        "amountPaise" to amountPaise,
+                        "balanceAfterPaise" to newBalance,
+                        "title" to reason.ifBlank { "Support wallet credit" }.take(120),
+                        "paymentMethod" to "WALLET",
+                        "paymentRef" to "crd_${txRef.id.takeLast(6).uppercase()}",
+                        "orderId" to orderId?.takeIf { it.isNotBlank() },
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ).filterValues { it != null },
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, userRef.path)
+            Result.failure(e)
+        }
+    }
 
     suspend fun resolveOrRefundTicket(
         ticket: SupportTicket,
@@ -384,8 +542,11 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
 
     suspend fun runNightlySubscriptionCycle(subscriptions: List<Subscription>): Result<Pair<Int, Int>> {
         val tomorrow = BhogRepository.tomorrowIso()
+        val tomorrowDay = BhogRepository.tomorrowDayCode()
         val eligible = subscriptions.filter {
-            it.parsedStatus == SubscriptionStatus.ACTIVE && !it.skippedDates.contains(tomorrow)
+            it.parsedStatus == SubscriptionStatus.ACTIVE &&
+                !it.skippedDates.contains(tomorrow) &&
+                it.isScheduledForDay(tomorrowDay)
         }
         var createdCount = 0
         var heldLowBalance = 0
@@ -448,6 +609,7 @@ class BhogOpsRepository(private val db: FirebaseFirestore) {
                         "orderStatus" to OrderStatus.PLACED.name,
                         "etaLabel" to "Tomorrow ${sub.slot}",
                         "rating" to 0L,
+                        "subscriptionId" to sub.id,
                         "sourceType" to "SUBSCRIPTION",
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),

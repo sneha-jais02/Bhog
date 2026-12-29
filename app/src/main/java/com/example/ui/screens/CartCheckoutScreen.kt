@@ -394,7 +394,7 @@ fun CartCheckoutScreen(
                                         PaymentMethod.NETBANKING -> Icons.Rounded.AccountBalance
                                     }
                                     val subtitle = if (method == PaymentMethod.WALLET) {
-                                        "Balance ${formatRupees(walletBalancePaise)}" + if (!walletEnough) " · Insufficient" else ""
+                                        "Balance ${formatRupees(walletBalancePaise)} · Just Once & Subscriptions" + if (!walletEnough) " · Insufficient" else ""
                                     } else method.subtitle
 
                                     Column(

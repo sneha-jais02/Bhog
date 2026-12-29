@@ -24,10 +24,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
@@ -56,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.Address
 import com.example.data.SiteSettings
+import com.example.data.Subscription
+import com.example.data.SubscriptionStatus
 import com.example.data.SupportTicket
 import com.example.data.TicketStatus
 import com.example.data.UserProfile
@@ -75,10 +80,14 @@ fun AccountScreen(
     currentRole: UserRole,
     settings: SiteSettings,
     addresses: List<Address>,
+    subscriptions: List<Subscription>,
     tickets: List<SupportTicket>,
     onUpdateProfile: (String, String, () -> Unit) -> Unit,
     onSaveAddress: (String, String, String, String, String, String, (Boolean) -> Unit) -> Unit,
     onDeleteAddress: (String) -> Unit,
+    onTogglePauseSubscription: (Subscription) -> Unit,
+    onCancelSubscription: (Subscription) -> Unit,
+    onManageSubscriptions: () -> Unit,
     onCreateTicket: (String, String, String, String, () -> Unit) -> Unit,
     onOpenWorkspace: (UserRole) -> Unit,
     onSignOut: () -> Unit,
@@ -87,6 +96,11 @@ fun AccountScreen(
     var showEditProfile by remember { mutableStateOf(false) }
     var showAddAddress by remember { mutableStateOf(false) }
     var showNewTicket by remember { mutableStateOf(false) }
+    var cancelTargetSub by remember { mutableStateOf<Subscription?>(null) }
+
+    val liveSubscriptions = remember(subscriptions) {
+        subscriptions.filter { it.parsedStatus != SubscriptionStatus.CANCELLED }
+    }
 
     val availableWorkspaces = remember(currentRole) {
         when (currentRole) {
@@ -186,6 +200,132 @@ fun AccountScreen(
                                     onClick = { onOpenWorkspace(role) },
                                     tag = "open_workspace_${role.name.lowercase()}",
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Subscriptions (Pause / Resume / Cancel right from Profile)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Live subscriptions (${liveSubscriptions.size})", style = MaterialTheme.typography.titleLarge)
+                    TextButton(
+                        onClick = onManageSubscriptions,
+                        modifier = Modifier.testTag("profile_manage_subscriptions_button"),
+                    ) {
+                        Text(if (liveSubscriptions.isEmpty()) "Start plan" else "Edit plans")
+                    }
+                }
+            }
+
+            if (liveSubscriptions.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "No live recurring deliveries yet. Subscribe to fresh flowers to get daily, weekday, weekend, or custom drops.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(liveSubscriptions, key = { "profile_sub_${it.id}" }) { sub ->
+                    val isPaused = sub.parsedStatus == SubscriptionStatus.PAUSED
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_sub_card_${sub.id}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BhogProductImage(
+                                    imageKey = sub.imageKey,
+                                    contentDescription = sub.productName,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(sub.productName, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "${sub.quantity}× ${sub.unit} · ${formatRupees(sub.pricePaise * sub.quantity)}/drop · ${sub.slot}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                StatusPill(
+                                    label = if (isPaused) "Paused" else "Live",
+                                    containerColor = if (isPaused) StatusActiveContainer else StatusDeliveredContainer,
+                                    contentColor = if (isPaused) StatusActive else StatusDelivered,
+                                )
+                            }
+                            WeekdayStatusStrip(activeDays = sub.effectiveDeliveryDays())
+                            Text(
+                                text = if (isPaused) {
+                                    "Paused — morning deliveries and wallet deductions are stopped until you resume."
+                                } else {
+                                    "Delivering ${sub.scheduleSummary()} until you pause or cancel."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isPaused) StatusActive else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onTogglePauseSubscription(sub) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("profile_sub_toggle_${sub.id}"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPaused) Icons.Rounded.PlayCircleOutline else Icons.Rounded.PauseCircleOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isPaused) "Resume" else "Pause")
+                                }
+                                TextButton(
+                                    onClick = { cancelTargetSub = sub },
+                                    modifier = Modifier.testTag("profile_sub_cancel_${sub.id}"),
+                                ) {
+                                    Text("Cancel", color = StatusSkipped)
+                                }
                             }
                         }
                     }
@@ -365,6 +505,32 @@ fun AccountScreen(
             onDismiss = { showNewTicket = false },
             onSubmit = { orderId, cat, subj, desc ->
                 onCreateTicket(orderId, cat, subj, desc) { showNewTicket = false }
+            },
+        )
+    }
+
+    cancelTargetSub?.let { sub ->
+        AlertDialog(
+            onDismissRequest = { cancelTargetSub = null },
+            title = { Text("Cancel subscription?") },
+            text = {
+                Text("Stop recurring deliveries for ${sub.productName} (${sub.scheduleSummary()}, ${sub.slot})? No further morning drops or wallet deductions will occur.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCancelSubscription(sub)
+                        cancelTargetSub = null
+                    },
+                    modifier = Modifier.testTag("confirm_profile_cancel_sub"),
+                ) {
+                    Text("Cancel plan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cancelTargetSub = null }) {
+                    Text("Keep plan")
+                }
             },
         )
     }

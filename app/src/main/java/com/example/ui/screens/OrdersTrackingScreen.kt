@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +53,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +78,12 @@ import com.example.ui.theme.StatusSkipped
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+private enum class OrderFilterTab(val label: String) {
+    ALL("All"),
+    SUBSCRIPTIONS("Subscriptions"),
+    JUST_ONCE("Just Once"),
+}
+
 @Composable
 fun OrdersListScreen(
     ordersState: UiState<List<Order>>,
@@ -81,6 +91,8 @@ fun OrdersListScreen(
     onBrowseClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var selectedTab by remember { mutableStateOf(OrderFilterTab.ALL) }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
@@ -92,7 +104,7 @@ fun OrdersListScreen(
             item {
                 Column {
                     Text("Track orders", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.secondary)
-                    Text("Real-time morning flower status from dawn harvest to doorstep.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Subscription plans and Just Once orders — both payable via Bhog Wallet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -113,12 +125,15 @@ fun OrdersListScreen(
                 }
                 is UiState.Success -> {
                     val orders = ordersState.data
+                    val subOrders = orders.filter { it.sourceType.equals("SUBSCRIPTION", ignoreCase = true) }
+                    val onceOrders = orders.filter { !it.sourceType.equals("SUBSCRIPTION", ignoreCase = true) }
+
                     if (orders.isEmpty()) {
                         item {
                             EmptyStatePanel(
                                 icon = Icons.AutoMirrored.Rounded.ReceiptLong,
                                 title = "No orders placed yet",
-                                subtitle = "Place a morning flower order or start a daily subscription to watch live delivery updates here.",
+                                subtitle = "Place a Just Once order or start a live daily subscription to track morning deliveries here.",
                                 action = {
                                     Button(onClick = onBrowseClick, shape = RoundedCornerShape(14.dp)) {
                                         Text("Order fresh flowers")
@@ -127,61 +142,155 @@ fun OrdersListScreen(
                             )
                         }
                     } else {
-                        items(orders, key = { it.id }) { order ->
-                            val status = order.parsedStatus
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 2.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .clickable { onOrderClick(order) }
-                                    .testTag("order_card_${order.id}"),
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = "Order #${order.id.takeLast(5).uppercase()}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        OrderStatusPill(status)
+                                OrderFilterTab.entries.forEach { tab ->
+                                    val count = when (tab) {
+                                        OrderFilterTab.ALL -> orders.size
+                                        OrderFilterTab.SUBSCRIPTIONS -> subOrders.size
+                                        OrderFilterTab.JUST_ONCE -> onceOrders.size
                                     }
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = order.itemsSummary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                    FilterChip(
+                                        selected = selectedTab == tab,
+                                        onClick = { selectedTab = tab },
+                                        label = { Text("${tab.label} ($count)") },
+                                        modifier = Modifier.testTag("orders_filter_${tab.name.lowercase()}"),
                                     )
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = "${order.slot} · ${order.area}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Text(
-                                            text = formatRupees(order.totalPaise),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
+                                }
+                            }
+                        }
+
+                        if (selectedTab == OrderFilterTab.ALL || selectedTab == OrderFilterTab.SUBSCRIPTIONS) {
+                            if (subOrders.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Subscription Orders (${subOrders.size})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                items(subOrders, key = { "sub_${it.id}" }) { order ->
+                                    OrderSummaryCard(order = order, onOrderClick = onOrderClick)
+                                }
+                            } else if (selectedTab == OrderFilterTab.SUBSCRIPTIONS) {
+                                item {
+                                    EmptyStatePanel(
+                                        icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                                        title = "No subscription orders yet",
+                                        subtitle = "Subscribe to any daily flower or garland to see your live recurring drops here.",
+                                        action = {
+                                            Button(onClick = onBrowseClick, shape = RoundedCornerShape(14.dp)) {
+                                                Text("Explore subscriptions")
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (selectedTab == OrderFilterTab.ALL || selectedTab == OrderFilterTab.JUST_ONCE) {
+                            if (onceOrders.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Just Once Orders (${onceOrders.size})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                }
+                                items(onceOrders, key = { "once_${it.id}" }) { order ->
+                                    OrderSummaryCard(order = order, onOrderClick = onOrderClick)
+                                }
+                            } else if (selectedTab == OrderFilterTab.JUST_ONCE) {
+                                item {
+                                    EmptyStatePanel(
+                                        icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                                        title = "No Just Once orders yet",
+                                        subtitle = "Add any one-time pooja essential to your basket and check out with Bhog Wallet, UPI or Card.",
+                                        action = {
+                                            Button(onClick = onBrowseClick, shape = RoundedCornerShape(14.dp)) {
+                                                Text("Browse essentials")
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderSummaryCard(
+    order: Order,
+    onOrderClick: (Order) -> Unit,
+) {
+    val status = order.parsedStatus
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable { onOrderClick(order) }
+            .testTag("order_card_${order.id}"),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Order #${order.id.takeLast(5).uppercase()}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                OrderStatusPill(status)
+            }
+            Spacer(Modifier.height(6.dp))
+            OrderTypeBadge(
+                sourceType = order.sourceType,
+                modifier = Modifier.testTag("order_type_badge_${order.id}"),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = order.itemsSummary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${order.slot} · ${order.area} · ${order.parsedPaymentMethod.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = formatRupees(order.totalPaise),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }
@@ -251,6 +360,11 @@ fun OrderTrackingDetailScreen(
                                 Text("Live delivery route", style = MaterialTheme.typography.titleMedium)
                                 OrderStatusPill(status)
                             }
+                            Spacer(Modifier.height(8.dp))
+                            OrderTypeBadge(
+                                sourceType = order.sourceType,
+                                modifier = Modifier.testTag("tracking_order_type_badge"),
+                            )
                             Spacer(Modifier.height(14.dp))
                             LiveRouteCanvas(status = status)
                             Spacer(Modifier.height(10.dp))
@@ -352,6 +466,14 @@ fun OrderTrackingDetailScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Order receipt", style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Order type", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                OrderTypeBadge(sourceType = order.sourceType)
+                            }
                             Text(order.itemsSummary, style = MaterialTheme.typography.bodyMedium)
                             Text("Deliver to: ${order.addressText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             HorizontalDivider()

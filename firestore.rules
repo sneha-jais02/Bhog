@@ -45,14 +45,23 @@ service cloud.firestore {
         (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))) ||
         (isSignedIn() && currentUserRole() == 'ADMIN');
     }
+    function isVendorOnly() {
+      return isSignedIn() && currentUserRole() == 'VENDOR';
+    }
+    function isDeliveryOnly() {
+      return isSignedIn() && currentUserRole() == 'DELIVERY';
+    }
+    function isSupportOnly() {
+      return isSignedIn() && currentUserRole() == 'SUPPORT';
+    }
     function isVendor() {
-      return isSignedIn() && (isAdmin() || currentUserRole() == 'VENDOR');
+      return isAdmin() || isVendorOnly();
     }
     function isDelivery() {
-      return isSignedIn() && (isAdmin() || currentUserRole() == 'DELIVERY');
+      return isAdmin() || isDeliveryOnly();
     }
     function isSupport() {
-      return isSignedIn() && (isAdmin() || currentUserRole() == 'SUPPORT');
+      return isAdmin() || isSupportOnly();
     }
 
     // --- Schema Validators ---
@@ -67,6 +76,8 @@ service cloud.firestore {
         data.deliverySlots is list && data.deliverySlots.size() <= 12 &&
         (data.deliverySlots.size() == 0 || data.deliverySlots[0] is string) &&
         data.contactPhone is string && data.contactPhone.size() <= 24 &&
+        (!('logoKey' in data) || (data.logoKey is string && data.logoKey.size() <= 120)) &&
+        (!('bannerKey' in data) || (data.bannerKey is string && data.bannerKey.size() <= 120)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -86,7 +97,7 @@ service cloud.firestore {
         data.categoryName is string && data.categoryName.size() <= 60 &&
         data.pricePaise is int && data.pricePaise >= 100 && data.pricePaise <= 10000000 &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40 &&
-        data.imageKey is string && data.imageKey.size() <= 80 &&
+        data.imageKey is string && data.imageKey.size() <= 240 &&
         data.keywords is string && data.keywords.size() <= 400 &&
         data.templeOrigin is string && data.templeOrigin.size() <= 120 &&
         data.vendorId is string && data.vendorId.size() <= 128 &&
@@ -158,6 +169,7 @@ service cloud.firestore {
         (!('etaLabel' in data) || (data.etaLabel is string && data.etaLabel.size() <= 80)) &&
         (!('deliveryNote' in data) || (data.deliveryNote is string && data.deliveryNote.size() <= 200)) &&
         (!('rating' in data) || (data.rating is int && data.rating >= 0 && data.rating <= 5)) &&
+        (!('subscriptionId' in data) || (data.subscriptionId is string && data.subscriptionId.size() <= 128)) &&
         data.sourceType in ['ONCE', 'SUBSCRIPTION'] &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -178,7 +190,7 @@ service cloud.firestore {
         data.productId is string && isValidId(data.productId) &&
         data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100 &&
         data.unit is string && data.unit.size() <= 40 &&
-        data.imageKey is string && data.imageKey.size() <= 80 &&
+        data.imageKey is string && data.imageKey.size() <= 240 &&
         data.pricePaise is int && data.pricePaise >= 100 && data.pricePaise <= 10000000 &&
         data.quantity is int && data.quantity >= 1 && data.quantity <= 20 &&
         data.slot is string && data.slot.size() >= 2 && data.slot.size() <= 40 &&
@@ -186,6 +198,13 @@ service cloud.firestore {
         data.addressText is string && data.addressText.size() <= 300 &&
         data.pincode is string && data.pincode.size() <= 12 &&
         data.status in ['ACTIVE', 'PAUSED', 'CANCELLED'] &&
+        (!('frequency' in data) || data.frequency in ['DAILY', 'WEEKDAYS', 'WEEKENDS', 'CUSTOM']) &&
+        (!('deliveryDays' in data) || (
+          data.deliveryDays is list &&
+          data.deliveryDays.size() >= 1 &&
+          data.deliveryDays.size() <= 7 &&
+          data.deliveryDays.hasOnly(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'])
+        )) &&
         data.skippedDates is list && data.skippedDates.size() <= 90 &&
         (data.skippedDates.size() == 0 || data.skippedDates[0] is string) &&
         data.deliveredDates is list && data.deliveredDates.size() <= 90 &&
@@ -230,10 +249,10 @@ service cloud.firestore {
       allow list: if isSignedIn();
       allow create: if isAdmin() && isValidId(settingId) &&
         incoming().keys().hasAll(['themePreset', 'shopName', 'tagline', 'heroTitle', 'heroSubtitle', 'servicePincodes', 'deliverySlots', 'contactPhone', 'updatedAt']) &&
-        incoming().keys().hasOnly(['themePreset', 'shopName', 'tagline', 'heroTitle', 'heroSubtitle', 'servicePincodes', 'deliverySlots', 'contactPhone', 'updatedAt']) &&
+        incoming().keys().hasOnly(['themePreset', 'shopName', 'tagline', 'heroTitle', 'heroSubtitle', 'servicePincodes', 'deliverySlots', 'contactPhone', 'logoKey', 'bannerKey', 'updatedAt']) &&
         isValidSiteSettings(incoming());
       allow update: if isValidSiteSettings(incoming()) && isAdmin() && isValidId(settingId) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['themePreset', 'shopName', 'tagline', 'heroTitle', 'heroSubtitle', 'servicePincodes', 'deliverySlots', 'contactPhone', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['themePreset', 'shopName', 'tagline', 'heroTitle', 'heroSubtitle', 'servicePincodes', 'deliverySlots', 'contactPhone', 'logoKey', 'bannerKey', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -281,7 +300,13 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         (
-          isAdmin() ||
+          (isAdmin() && (
+            incoming().role == existing().role ||
+            (userId != request.auth.uid && existing().role != 'ADMIN' && incoming().role != 'ADMIN')
+          )) ||
+          (isBootstrappedAdmin() && isOwner(userId) &&
+            incoming().role == 'ADMIN' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])) ||
           (isSupport() && incoming().role == existing().role &&
             incoming().diff(existing()).affectedKeys().hasOnly(['walletBalancePaise', 'updatedAt'])) ||
           // Owner can edit profile fields and perform bounded wallet top-ups/debits
@@ -324,12 +349,12 @@ service cloud.firestore {
 
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && isSignedIn() &&
-        (existing().userId == request.auth.uid || isAdmin() || isSupport() || isDelivery() || isVendor());
+        (existing().userId == request.auth.uid || isAdmin() || isSupportOnly() || isDeliveryOnly() || isVendorOnly());
       allow list: if isSignedIn() &&
-        (resource.data.userId == request.auth.uid || isAdmin() || isSupport() || isDelivery() || isVendor());
+        (resource.data.userId == request.auth.uid || isAdmin() || isSupportOnly() || isDeliveryOnly() || isVendorOnly());
       allow create: if isSignedIn() && isValidId(orderId) &&
         incoming().keys().hasAll(['userId', 'customerName', 'customerPhone', 'addressText', 'area', 'pincode', 'slot', 'itemsSummary', 'itemCount', 'subtotalPaise', 'deliveryFeePaise', 'totalPaise', 'paymentMethod', 'paymentStatus', 'paymentRef', 'orderStatus', 'sourceType', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'customerName', 'customerPhone', 'addressText', 'area', 'pincode', 'slot', 'itemsSummary', 'itemCount', 'subtotalPaise', 'deliveryFeePaise', 'totalPaise', 'paymentMethod', 'paymentStatus', 'paymentRef', 'orderStatus', 'deliveryPartnerId', 'deliveryPartnerName', 'deliveryPartnerPhone', 'etaLabel', 'deliveryNote', 'rating', 'sourceType', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'customerName', 'customerPhone', 'addressText', 'area', 'pincode', 'slot', 'itemsSummary', 'itemCount', 'subtotalPaise', 'deliveryFeePaise', 'totalPaise', 'paymentMethod', 'paymentStatus', 'paymentRef', 'orderStatus', 'deliveryPartnerId', 'deliveryPartnerName', 'deliveryPartnerPhone', 'etaLabel', 'deliveryNote', 'rating', 'subscriptionId', 'sourceType', 'createdAt', 'updatedAt']) &&
         isValidOrder(incoming()) &&
         (incoming().userId == request.auth.uid || isAdmin()) &&
         incoming().orderStatus == 'PLACED';
@@ -338,14 +363,14 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (
           isAdmin() ||
-          (isDelivery() &&
+          (isDeliveryOnly() &&
             incoming().orderStatus in ['OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED'] &&
             incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'etaLabel', 'deliveryPartnerId', 'deliveryPartnerName', 'deliveryPartnerPhone', 'updatedAt'])) ||
-          (isVendor() &&
+          (isVendorOnly() &&
             incoming().orderStatus in ['CONFIRMED', 'PACKED'] &&
             incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'etaLabel', 'updatedAt'])) ||
-          (isSupport() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'etaLabel', 'updatedAt'])) ||
+          (isSupportOnly() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'slot', 'etaLabel', 'updatedAt'])) ||
           (existing().userId == request.auth.uid &&
             (
               (existing().orderStatus == 'PLACED' && incoming().orderStatus == 'CANCELLED' &&
@@ -358,12 +383,14 @@ service cloud.firestore {
 
       match /events/{eventId} {
         allow get: if isValidId(orderId) && isValidId(eventId) && isSignedIn() && (
-          isAdmin() || isSupport() || isDelivery() || isVendor() ||
-          get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid
+          isAdmin() || isSupportOnly() || isDeliveryOnly() || isVendorOnly() ||
+          (exists(/databases/$(database)/documents/orders/$(orderId)) &&
+            get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid)
         );
         allow list: if isSignedIn() && (
-          isAdmin() || isSupport() || isDelivery() || isVendor() ||
-          get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid
+          isAdmin() || isSupportOnly() || isDeliveryOnly() || isVendorOnly() ||
+          (exists(/databases/$(database)/documents/orders/$(orderId)) &&
+            get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid)
         );
         allow create: if isSignedIn() && isValidId(orderId) && isValidId(eventId) &&
           incoming().orderId == orderId &&
@@ -371,8 +398,9 @@ service cloud.firestore {
           incoming().keys().hasOnly(['orderId', 'status', 'title', 'note', 'actorName', 'actorRole', 'createdAt']) &&
           isValidOrderEvent(incoming()) &&
           (
-            isAdmin() || isSupport() || isDelivery() || isVendor() ||
-            get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid
+            isAdmin() || isSupportOnly() || isDeliveryOnly() || isVendorOnly() ||
+            (existsAfter(/databases/$(database)/documents/orders/$(orderId)) &&
+              getAfter(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid)
           );
         allow update, delete: if false;
       }
@@ -386,7 +414,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(subId) &&
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll(['userId', 'productId', 'productName', 'unit', 'imageKey', 'pricePaise', 'quantity', 'slot', 'area', 'addressText', 'pincode', 'status', 'skippedDates', 'deliveredDates', 'startDate', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'productId', 'productName', 'unit', 'imageKey', 'pricePaise', 'quantity', 'slot', 'area', 'addressText', 'pincode', 'status', 'skippedDates', 'deliveredDates', 'startDate', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'productId', 'productName', 'unit', 'imageKey', 'pricePaise', 'quantity', 'slot', 'area', 'addressText', 'pincode', 'status', 'frequency', 'deliveryDays', 'skippedDates', 'deliveredDates', 'startDate', 'createdAt', 'updatedAt']) &&
         isValidSubscription(incoming());
       allow update: if isValidSubscription(incoming()) && isSignedIn() && isValidId(subId) &&
         incoming().userId == existing().userId &&
@@ -394,7 +422,7 @@ service cloud.firestore {
         (
           isAdmin() || isSupport() || isDelivery() ||
           (existing().userId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'slot', 'area', 'addressText', 'pincode', 'status', 'skippedDates', 'updatedAt']))
+            incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'slot', 'area', 'addressText', 'pincode', 'status', 'frequency', 'deliveryDays', 'skippedDates', 'updatedAt']))
         );
       allow delete: if isValidId(subId) && (isAdmin() || existing().userId == request.auth.uid);
     }

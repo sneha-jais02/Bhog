@@ -48,6 +48,7 @@ import com.example.data.BhogRepository
 import com.example.data.Order
 import com.example.data.OrderStatus
 import com.example.data.UiState
+import com.example.data.UserRole
 import com.example.ui.auth.signOutFromBhog
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.CartCheckoutScreen
@@ -117,10 +118,18 @@ fun BhogAuthenticatedShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var ticketForOrder by remember { mutableStateOf<Order?>(null) }
+    var hasAutoRoutedStaff by remember(currentUserId) { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(currentRole) {
+        if (!hasAutoRoutedStaff && currentRole in listOf(UserRole.DELIVERY, UserRole.VENDOR, UserRole.SUPPORT)) {
+            hasAutoRoutedStaff = true
+            viewModel.openRoleWorkspace(currentRole)
         }
     }
 
@@ -216,12 +225,14 @@ fun BhogAuthenticatedShell(
                                     walletBalancePaise = userProfile?.walletBalancePaise ?: 0L,
                                     transactions = walletTransactions,
                                     deliverySlots = settings.deliverySlots,
+                                    addresses = addresses,
                                     isLiveKeyConfigured = viewModel.isLivePaymentKeyConfigured,
                                     isBusy = isBusy,
                                     onTogglePause = viewModel::toggleSubscriptionPause,
                                     onSkipTomorrow = viewModel::skipTomorrow,
                                     onCancelSubscription = viewModel::cancelSubscription,
                                     onSlotChange = viewModel::updateSubscriptionSlot,
+                                    onEditSubscription = viewModel::updateSubscriptionDetails,
                                     onTopUpWallet = viewModel::topUpWallet,
                                     onBrowseProducts = { viewModel.selectTab(BhogTab.HOME) },
                                 )
@@ -235,10 +246,14 @@ fun BhogAuthenticatedShell(
                                     currentRole = currentRole,
                                     settings = settings,
                                     addresses = addresses,
+                                    subscriptions = subscriptions,
                                     tickets = customerTickets,
                                     onUpdateProfile = viewModel::updateProfile,
                                     onSaveAddress = viewModel::saveAddress,
                                     onDeleteAddress = viewModel::deleteAddress,
+                                    onTogglePauseSubscription = viewModel::toggleSubscriptionPause,
+                                    onCancelSubscription = viewModel::cancelSubscription,
+                                    onManageSubscriptions = { viewModel.selectTab(BhogTab.SUBSCRIPTIONS) },
                                     onCreateTicket = viewModel::createTicket,
                                     onOpenWorkspace = viewModel::openRoleWorkspace,
                                     onSignOut = {
@@ -255,15 +270,19 @@ fun BhogAuthenticatedShell(
                                             allProducts.filter { it.id != product.id }.take(4)
                                         },
                                         deliverySlots = settings.deliverySlots,
+                                        addresses = addresses,
                                         activeAddress = activeAddress,
+                                        walletBalancePaise = userProfile?.walletBalancePaise ?: 0L,
+                                        servicePincodes = settings.servicePincodes,
+                                        isLiveKeyConfigured = viewModel.isLivePaymentKeyConfigured,
                                         isBusy = isBusy,
                                         onBack = { viewModel.navigateBackToTab(BhogTab.HOME) },
                                         onAddToCart = { p, q ->
                                             viewModel.addToCart(p, q)
                                             viewModel.openCart()
                                         },
+                                        onSaveAddress = viewModel::saveAddress,
                                         onStartSubscription = viewModel::startSubscription,
-                                        onNeedAddress = { viewModel.selectTab(BhogTab.ACCOUNT) },
                                         onRelatedClick = { viewModel.openProduct(it.id) },
                                     )
                                 } else {
@@ -310,25 +329,44 @@ fun BhogAuthenticatedShell(
                                     )
                                 }
                             }
-                            is BhogScreen.RoleWorkspace -> RoleWorkspaceScreen(
-                                role = current.role,
-                                settings = settings,
-                                categories = categories,
-                                products = allProducts,
-                                orders = opsOrders,
-                                subscriptions = opsSubscriptions,
-                                tickets = opsTickets,
-                                users = opsUsers,
-                                isBusy = isBusy,
-                                onBack = { viewModel.navigateBackToTab(BhogTab.ACCOUNT) },
-                                onThemeSelect = viewModel::updateThemePreset,
-                                onSaveSettings = viewModel::saveSiteSettings,
-                                onSaveProduct = viewModel::saveVendorProduct,
-                                onAdvanceOrder = viewModel::advanceOrderStatus,
-                                onResolveTicket = viewModel::resolveTicket,
-                                onUpdateUserRole = viewModel::updateUserRole,
-                                onRunNightlyCycle = viewModel::runNightlyCycle,
-                            )
+                            is BhogScreen.RoleWorkspace -> {
+                                val authorized = currentRole == UserRole.ADMIN || currentRole == current.role
+                                if (authorized) {
+                                    RoleWorkspaceScreen(
+                                        role = current.role,
+                                        currentUserId = currentUserId,
+                                        currentUserRole = currentRole,
+                                        userProfile = userProfile,
+                                        settings = settings,
+                                        categories = categories,
+                                        products = allProducts,
+                                        orders = opsOrders,
+                                        subscriptions = opsSubscriptions,
+                                        tickets = opsTickets,
+                                        users = opsUsers,
+                                        isBusy = isBusy,
+                                        onBack = { viewModel.navigateBackToTab(BhogTab.ACCOUNT) },
+                                        onThemeSelect = viewModel::updateThemePreset,
+                                        onSaveSettings = viewModel::saveSiteSettings,
+                                        onSaveCategory = viewModel::saveCategory,
+                                        onDeleteCategory = viewModel::deleteCategory,
+                                        onSaveProduct = viewModel::saveVendorProduct,
+                                        onDeleteProduct = viewModel::deleteProduct,
+                                        onAdvanceOrder = viewModel::advanceOrderStatus,
+                                        onRescheduleOrder = viewModel::rescheduleOrder,
+                                        onCreditWallet = viewModel::creditCustomerWallet,
+                                        onResolveTicket = viewModel::resolveTicket,
+                                        onUpdateUserRole = viewModel::updateUserRole,
+                                        onRunNightlyCycle = viewModel::runNightlyCycle,
+                                        onSwitchWorkspace = viewModel::openRoleWorkspace,
+                                        onOpenCustomerStore = { viewModel.navigateBackToTab(BhogTab.HOME) },
+                                    )
+                                } else {
+                                    LaunchedEffect(current.role, currentRole) {
+                                        viewModel.navigateBackToTab(BhogTab.ACCOUNT)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

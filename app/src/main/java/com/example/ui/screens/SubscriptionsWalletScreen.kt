@@ -27,7 +27,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventBusy
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -43,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,11 +61,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.Address
 import com.example.data.BhogRepository
 import com.example.data.PaymentMethod
 import com.example.data.Subscription
+import com.example.data.SubscriptionFrequency
 import com.example.data.SubscriptionStatus
 import com.example.data.WalletTransaction
+import com.example.data.detectFrequencyFromDays
 import com.example.data.formatRupees
 import com.example.ui.theme.StatusActive
 import com.example.ui.theme.StatusActiveContainer
@@ -78,18 +86,22 @@ fun SubscriptionsWalletScreen(
     walletBalancePaise: Long,
     transactions: List<WalletTransaction>,
     deliverySlots: List<String>,
+    addresses: List<Address>,
     isLiveKeyConfigured: Boolean,
     isBusy: Boolean,
     onTogglePause: (Subscription) -> Unit,
     onSkipTomorrow: (Subscription) -> Unit,
     onCancelSubscription: (Subscription) -> Unit,
     onSlotChange: (String, String) -> Unit,
+    onEditSubscription: (String, Int, String, SubscriptionFrequency, List<String>, Address?, (Boolean) -> Unit) -> Unit,
     onTopUpWallet: (Long, PaymentMethod, String?, String?, String?, (Boolean) -> Unit) -> Unit,
     onBrowseProducts: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showTopUpDialog by remember { mutableStateOf(false) }
     var presetTopUpPaise by remember { mutableStateOf(50000L) }
+    var editingSubscription by remember { mutableStateOf<Subscription?>(null) }
+    var cancellingSubscription by remember { mutableStateOf<Subscription?>(null) }
     val tomorrowIso = remember { BhogRepository.tomorrowIso() }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -145,7 +157,7 @@ fun SubscriptionsWalletScreen(
                             color = Color.White,
                         )
                         Text(
-                            text = "Morning deliveries auto-deduct here — no daily payment prompts.",
+                            text = "Works for both Just Once orders & live Subscriptions — auto-deducts morning drops.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFFFE9CF),
                         )
@@ -245,43 +257,69 @@ fun SubscriptionsWalletScreen(
                                         StatusPill(status.label, bg, fg)
                                     }
                                     Text(
-                                        text = "${sub.quantity}× ${sub.unit} · Daily, ${sub.slot}",
+                                        text = "${sub.quantity}× ${sub.unit} · ${sub.scheduleSummary()} · ${sub.slot}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
-                                        text = "${formatRupees(sub.pricePaise * sub.quantity)}/day · ${sub.area}",
+                                        text = "${formatRupees(sub.pricePaise * sub.quantity)}/delivery · ${sub.area}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.secondary,
                                         fontWeight = FontWeight.SemiBold,
                                     )
+                                    if (status == SubscriptionStatus.ACTIVE) {
+                                        Text(
+                                            text = "LIVE · Delivering ${sub.scheduleSummary()} until paused or cancelled",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = StatusDelivered,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
                                 }
                             }
+
+                            Spacer(Modifier.height(10.dp))
+                            WeekdayStatusStrip(activeDays = sub.effectiveDeliveryDays())
 
                             if (status != SubscriptionStatus.CANCELLED) {
                                 Spacer(Modifier.height(12.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = { onTogglePause(sub) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (status == SubscriptionStatus.PAUSED) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(if (status == SubscriptionStatus.PAUSED) "Resume" else "Pause")
+                                    if (status == SubscriptionStatus.PAUSED) {
+                                        Button(
+                                            onClick = { onTogglePause(sub) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = StatusDelivered),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("sub_resume_button"),
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Resume")
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { onTogglePause(sub) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("sub_pause_button"),
+                                        ) {
+                                            Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Pause")
+                                        }
                                     }
                                     OutlinedButton(
-                                        onClick = { onSkipTomorrow(sub) },
+                                        onClick = { editingSubscription = sub },
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("sub_edit_button"),
                                     ) {
-                                        Icon(Icons.Rounded.EventBusy, null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (isSkippedTomorrow) "Restore" else "Skip tomorrow")
+                                        Text("Edit plan")
                                     }
                                 }
                                 Spacer(Modifier.height(8.dp))
@@ -290,17 +328,27 @@ fun SubscriptionsWalletScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        deliverySlots.forEach { slot ->
-                                            FilterChip(
-                                                selected = sub.slot == slot,
-                                                onClick = { onSlotChange(sub.id, slot) },
-                                                label = { Text(slot, style = MaterialTheme.typography.labelSmall) },
-                                            )
-                                        }
+                                    OutlinedButton(
+                                        onClick = { onSkipTomorrow(sub) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("sub_skip_tomorrow_button"),
+                                    ) {
+                                        Icon(Icons.Rounded.EventBusy, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (isSkippedTomorrow) "Restore tomorrow" else "Skip tomorrow")
                                     }
-                                    TextButton(onClick = { onCancelSubscription(sub) }) {
+                                    TextButton(onClick = { cancellingSubscription = sub }) {
                                         Text("Cancel", color = StatusSkipped)
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    deliverySlots.forEach { slot ->
+                                        FilterChip(
+                                            selected = sub.slot == slot,
+                                            onClick = { onSlotChange(sub.id, slot) },
+                                            label = { Text(slot, style = MaterialTheme.typography.labelSmall) },
+                                        )
                                     }
                                 }
                             }
@@ -398,6 +446,50 @@ fun SubscriptionsWalletScreen(
             onConfirm = { amountPaise, method, upi, card4, bank ->
                 onTopUpWallet(amountPaise, method, upi, card4, bank) { ok ->
                     if (ok) showTopUpDialog = false
+                }
+            },
+        )
+    }
+
+    editingSubscription?.let { sub ->
+        EditSubscriptionDialog(
+            subscription = sub,
+            deliverySlots = deliverySlots,
+            addresses = addresses,
+            isBusy = isBusy,
+            onDismiss = { editingSubscription = null },
+            onSave = { qty, slot, freq, days, addr ->
+                onEditSubscription(sub.id, qty, slot, freq, days, addr) { ok ->
+                    if (ok) editingSubscription = null
+                }
+            },
+        )
+    }
+
+    cancellingSubscription?.let { sub ->
+        AlertDialog(
+            onDismissRequest = { cancellingSubscription = null },
+            title = { Text("Cancel subscription?") },
+            text = {
+                Text(
+                    "Your ${sub.productName} (${sub.scheduleSummary()}) deliveries will stop. You can also pause instead to resume anytime.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCancelSubscription(sub)
+                        cancellingSubscription = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusSkipped),
+                ) {
+                    Text("Cancel plan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cancellingSubscription = null }) {
+                    Text("Keep plan")
                 }
             },
         )
@@ -575,6 +667,145 @@ private fun WalletTopUpDialog(
                 enabled = !isBusy && amountRupees in 1..10000,
             ) {
                 Text("Pay ₹$amountRupees")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun EditSubscriptionDialog(
+    subscription: Subscription,
+    deliverySlots: List<String>,
+    addresses: List<Address>,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Int, String, SubscriptionFrequency, List<String>, Address?) -> Unit,
+) {
+    val initialDays = remember(subscription.id) { subscription.effectiveDeliveryDays() }
+    var quantity by remember(subscription.id) { mutableIntStateOf(subscription.quantity.toInt().coerceIn(1, 20)) }
+    var selectedSlot by remember(subscription.id) { mutableStateOf(subscription.slot) }
+    var selectedFrequency by remember(subscription.id) { mutableStateOf(detectFrequencyFromDays(initialDays)) }
+    var selectedDays by remember(subscription.id) { mutableStateOf(initialDays) }
+    var selectedAddress by remember(subscription.id, addresses) {
+        mutableStateOf(
+            addresses.firstOrNull { it.formattedLine() == subscription.addressText }
+                ?: addresses.firstOrNull()
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("Edit subscription", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "${subscription.productName} · ${subscription.unit}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("Quantity per drop", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = formatRupees(subscription.pricePaise * quantity) + "/delivery",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    QuantityStepper(
+                        quantity = quantity,
+                        onDecrement = { if (quantity > 1) quantity-- },
+                        onIncrement = { if (quantity < 20) quantity++ },
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Delivery schedule", style = MaterialTheme.typography.titleSmall)
+                    SubscriptionSchedulePicker(
+                        selectedFrequency = selectedFrequency,
+                        selectedDays = selectedDays,
+                        onScheduleChange = { freq, days ->
+                            selectedFrequency = freq
+                            selectedDays = days
+                        },
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Morning slot", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        deliverySlots.forEach { slot ->
+                            FilterChip(
+                                selected = selectedSlot == slot,
+                                onClick = { selectedSlot = slot },
+                                label = { Text(slot, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                }
+
+                if (addresses.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Delivery address", style = MaterialTheme.typography.titleSmall)
+                        addresses.forEach { addr ->
+                            val isSelected = selectedAddress?.id == addr.id
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 0.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp),
+                                    )
+                                    .clickable { selectedAddress = addr },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.LocationOn,
+                                        contentDescription = null,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text(addr.label, style = MaterialTheme.typography.labelLarge)
+                                        Text(addr.formattedLine(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(quantity, selectedSlot, selectedFrequency, selectedDays, selectedAddress) },
+                enabled = !isBusy && selectedDays.isNotEmpty(),
+                modifier = Modifier.testTag("sub_save_changes_button"),
+            ) {
+                Text("Save changes")
             }
         },
         dismissButton = {

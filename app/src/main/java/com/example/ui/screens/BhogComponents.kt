@@ -17,8 +17,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,13 +40,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.ALL_WEEKDAYS
 import com.example.data.BrandThemePreset
 import com.example.data.OrderStatus
+import com.example.data.SubscriptionFrequency
+import com.example.data.detectFrequencyFromDays
+import com.example.data.normalizeDeliveryDays
+import com.example.data.weekdayFullName
+import com.example.data.weekdayShortLetter
 import com.example.ui.theme.StatusActive
 import com.example.ui.theme.StatusActiveContainer
 import com.example.ui.theme.StatusDelivered
@@ -55,6 +68,7 @@ fun imageKeyToDrawableRes(imageKey: String): Int = when (imageKey) {
     "img_hero_flowers" -> R.drawable.img_hero_flowers
     "img_cat_incense" -> R.drawable.img_cat_incense
     "img_cat_diya_kit" -> R.drawable.img_cat_diya_kit
+    "ic_bhog_logo" -> R.drawable.ic_bhog_logo
     else -> R.drawable.img_cat_flowers
 }
 
@@ -65,13 +79,14 @@ fun BhogProductImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
-    val resId = imageKeyToDrawableRes(imageKey)
-    val previewPainter = if (LocalInspectionMode.current) painterResource(resId) else null
+    val fallbackRes = imageKeyToDrawableRes(imageKey)
+    val model: Any = if (imageKey.startsWith("https://")) imageKey else fallbackRes
+    val previewPainter = if (LocalInspectionMode.current) painterResource(fallbackRes) else null
     AsyncImage(
-        model = resId,
+        model = model,
         contentDescription = contentDescription,
         placeholder = previewPainter,
-        error = previewPainter,
+        error = painterResource(fallbackRes),
         contentScale = contentScale,
         modifier = modifier,
     )
@@ -109,6 +124,39 @@ fun OrderStatusPill(status: OrderStatus, modifier: Modifier = Modifier) {
         OrderStatus.PLACED -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
     }
     StatusPill(label = status.label, containerColor = bg, contentColor = fg, modifier = modifier)
+}
+
+@Composable
+fun OrderTypeBadge(sourceType: String, modifier: Modifier = Modifier) {
+    val isSub = sourceType.equals("SUBSCRIPTION", ignoreCase = true)
+    val bg = if (isSub) StatusActiveContainer else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (isSub) StatusActive else MaterialTheme.colorScheme.onSurfaceVariant
+    val icon = if (isSub) Icons.Rounded.AutoAwesome else Icons.Rounded.ShoppingBag
+    val label = if (isSub) "Daily Subscription" else "Just Once"
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = bg,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = label,
+                color = fg,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
 }
 
 @Composable
@@ -280,6 +328,128 @@ fun ThemePresetSelectorCard(
                         modifier = Modifier.size(16.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SubscriptionSchedulePicker(
+    selectedFrequency: SubscriptionFrequency,
+    selectedDays: List<String>,
+    onScheduleChange: (SubscriptionFrequency, List<String>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SubscriptionFrequency.entries.forEach { freq ->
+                FilterChip(
+                    selected = selectedFrequency == freq,
+                    onClick = {
+                        val nextDays = if (freq == SubscriptionFrequency.CUSTOM) {
+                            normalizeDeliveryDays(selectedDays).ifEmpty { freq.defaultDays }
+                        } else {
+                            freq.defaultDays
+                        }
+                        onScheduleChange(freq, nextDays)
+                    },
+                    label = { Text(freq.label) },
+                    modifier = Modifier.testTag("freq_chip_${freq.name.lowercase()}"),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ALL_WEEKDAYS.forEach { dayCode ->
+                val isSelected = selectedDays.contains(dayCode)
+                val fullName = weekdayFullName(dayCode)
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.secondary
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .border(
+                            width = if (isSelected) 0.dp else 1.dp,
+                            color = if (isSelected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                            shape = CircleShape,
+                        )
+                        .clickable {
+                            val nextDays = if (isSelected) {
+                                if (selectedDays.size > 1) selectedDays - dayCode else selectedDays
+                            } else {
+                                normalizeDeliveryDays(selectedDays + dayCode)
+                            }
+                            onScheduleChange(detectFrequencyFromDays(nextDays), nextDays)
+                        }
+                        .semantics { contentDescription = "$fullName${if (isSelected) ", selected" else ""}" }
+                        .testTag("day_toggle_${dayCode.lowercase()}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = weekdayShortLetter(dayCode),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = when (selectedFrequency) {
+                SubscriptionFrequency.DAILY -> "Delivers every morning (7 days/week)"
+                SubscriptionFrequency.WEEKDAYS -> "Delivers Monday to Friday (5 days/week)"
+                SubscriptionFrequency.WEEKENDS -> "Delivers Saturday & Sunday (2 days/week)"
+                SubscriptionFrequency.CUSTOM -> "Delivers ${selectedDays.size} day${if (selectedDays.size == 1) "" else "s"}/week — tap days to toggle"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+fun WeekdayStatusStrip(
+    activeDays: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    val activeSet = activeDays.toSet()
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ALL_WEEKDAYS.forEach { dayCode ->
+            val isOn = dayCode in activeSet
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isOn) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    )
+                    .semantics { contentDescription = "${weekdayFullName(dayCode)}: ${if (isOn) "scheduled" else "off"}" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = weekdayShortLetter(dayCode),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isOn) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                )
             }
         }
     }

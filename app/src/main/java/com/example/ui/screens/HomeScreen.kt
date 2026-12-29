@@ -118,12 +118,24 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = settings.shopName,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = Color.White,
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BhogProductImage(
+                                imageKey = settings.logoKey,
+                                contentDescription = "${settings.shopName} logo",
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
                             )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = settings.shopName,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = Color.White,
+                                )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -150,6 +162,7 @@ fun HomeScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
                             }
                         }
 
@@ -290,11 +303,9 @@ fun HomeScreen(
                             .clickable(onClick = onSubscribeBannerClick)
                             .testTag("hero_subscribe_banner"),
                     ) {
-                        AsyncImage(
-                            model = R.drawable.img_hero_flowers,
-                            contentDescription = "Morning marigold flowers with lit diya",
-                            placeholder = previewHero,
-                            error = previewHero,
+                        BhogProductImage(
+                            imageKey = settings.bannerKey,
+                            contentDescription = settings.heroTitle,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -451,34 +462,6 @@ fun HomeScreen(
                 }
             }
 
-            // Section Title
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = when {
-                            searchQuery.isNotBlank() -> "Search results (${products.size})"
-                            selectedCategoryId != null -> categories.firstOrNull { it.id == selectedCategoryId }?.name ?: "Items"
-                            else -> "Popular every morning"
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    if (searchQuery.isNotBlank()) {
-                        StatusPill(
-                            label = "Typo-smart",
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-
             if (products.isEmpty()) {
                 item {
                     EmptyStatePanel(
@@ -488,7 +471,144 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
+            } else if (searchQuery.isBlank() && selectedCategoryId == null) {
+                val subscribableItems = products.filter { it.subscribable }
+                val justOnceItems = products.filter { !it.subscribable }
+
+                if (subscribableItems.isNotEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Daily Subscriptions (${subscribableItems.size})",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                                StatusPill(
+                                    label = "LIVE plans",
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                            Text(
+                                text = "Goes live immediately · pay per drop via Bhog Wallet, pause or cancel anytime",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    items(subscribableItems.chunked(2), key = { row -> "sub_" + row.joinToString("_") { it.id } }) { pair ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            for (product in pair) {
+                                ProductGridCard(
+                                    product = product,
+                                    qtyInCart = cartQtyMap[product.id] ?: 0,
+                                    onClick = { onProductClick(product) },
+                                    onAdd = { onAddToCart(product) },
+                                    onQtyChange = { q -> onUpdateCartQty(product.id, q) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                if (justOnceItems.isNotEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Just Once Essentials (${justOnceItems.size})",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                                StatusPill(
+                                    label = "One-time",
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = "Single morning order · payable via Bhog Wallet, UPI or Card",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    items(justOnceItems.chunked(2), key = { row -> "once_" + row.joinToString("_") { it.id } }) { pair ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            for (product in pair) {
+                                ProductGridCard(
+                                    product = product,
+                                    qtyInCart = cartQtyMap[product.id] ?: 0,
+                                    onClick = { onProductClick(product) },
+                                    onAdd = { onAddToCart(product) },
+                                    onQtyChange = { q -> onUpdateCartQty(product.id, q) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             } else {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = when {
+                                searchQuery.isNotBlank() -> "Search results (${products.size})"
+                                selectedCategoryId != null -> categories.firstOrNull { it.id == selectedCategoryId }?.name ?: "Items"
+                                else -> "Items"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        if (searchQuery.isNotBlank()) {
+                            StatusPill(
+                                label = "Typo-smart",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
                 // 2-column responsive product grid rows inside LazyColumn
                 items(products.chunked(2), key = { row -> row.joinToString("_") { it.id } }) { pair ->
                     Row(
@@ -568,7 +688,7 @@ private fun ProductGridCard(
                             )
                             Spacer(Modifier.width(3.dp))
                             Text(
-                                text = "Daily",
+                                text = "Subscribable",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                             )

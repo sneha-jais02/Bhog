@@ -18,8 +18,10 @@ import com.example.data.PaymentRequest
 import com.example.data.Product
 import com.example.data.SeedData
 import com.example.data.SiteSettings
+import com.example.data.ALL_WEEKDAYS
 import com.example.data.SmartSearchEngine
 import com.example.data.Subscription
+import com.example.data.SubscriptionFrequency
 import com.example.data.SubscriptionStatus
 import com.example.data.SupportTicket
 import com.example.data.UiState
@@ -151,10 +153,10 @@ class BhogViewModel(
         }.toSafeState(emptyList(), "order_events")
 
     private val effectiveRole: Flow<UserRole> = userProfile.map { profile ->
-        profile?.parsedRole ?: if (userEmail.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)) {
+        if (userEmail.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)) {
             UserRole.ADMIN
         } else {
-            UserRole.CUSTOMER
+            profile?.parsedRole ?: UserRole.CUSTOMER
         }
     }.distinctUntilChanged()
 
@@ -426,16 +428,75 @@ class BhogViewModel(
         }
     }
 
-    fun startSubscription(product: Product, quantity: Int, slot: String, address: Address) {
+    fun startSubscription(
+        product: Product,
+        quantity: Int,
+        slot: String,
+        address: Address,
+        frequency: SubscriptionFrequency = SubscriptionFrequency.DAILY,
+        deliveryDays: List<String> = ALL_WEEKDAYS,
+        paymentMethod: PaymentMethod = PaymentMethod.WALLET,
+        upiId: String? = null,
+        cardLast4: String? = null,
+        bankName: String? = null,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        val profile = userProfile.value ?: UserProfile(
+            userId = currentUserId,
+            displayName = userDisplayName,
+            email = userEmail,
+        )
+        val firstDropTotal = product.pricePaise * quantity.coerceIn(1, 20)
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.createSubscription(product, quantity, slot, address)
+            val res = repository.createSubscription(
+                profile = profile,
+                product = product,
+                quantity = quantity,
+                slot = slot,
+                address = address,
+                frequency = frequency,
+                deliveryDays = deliveryDays,
+                paymentRequest = PaymentRequest(
+                    amountPaise = firstDropTotal,
+                    method = paymentMethod,
+                    purposeLabel = "Bhog ${frequency.label} Subscription",
+                    upiId = upiId,
+                    cardLast4 = cardLast4,
+                    bankName = bankName,
+                ),
+            )
             _isBusy.value = false
-            res.onSuccess {
-                _messages.tryEmit("Daily morning subscription started for ${product.name}")
-                selectTab(BhogTab.SUBSCRIPTIONS)
+            res.onSuccess { (sub, firstOrder) ->
+                _messages.tryEmit("${sub.scheduleSummary()} plan is LIVE! Tracking first delivery.")
+                onDone(true)
+                openOrderTracking(firstOrder.id)
             }.onFailure {
                 _messages.tryEmit(it.message ?: "Could not start subscription")
+                onDone(false)
+            }
+        }
+    }
+
+    fun updateSubscriptionDetails(
+        subId: String,
+        quantity: Int,
+        slot: String,
+        frequency: SubscriptionFrequency,
+        deliveryDays: List<String>,
+        address: Address?,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateSubscriptionDetails(subId, quantity, slot, frequency, deliveryDays, address)
+            _isBusy.value = false
+            res.onSuccess {
+                _messages.tryEmit("Subscription plan updated")
+                onDone(true)
+            }.onFailure {
+                _messages.tryEmit(it.message ?: "Could not update subscription")
+                onDone(false)
             }
         }
     }
@@ -509,6 +570,34 @@ class BhogViewModel(
         }
     }
 
+    fun saveCategory(
+        categoryId: String?,
+        name: String,
+        iconKey: String,
+        imageKey: String,
+        sortOrder: Long,
+        active: Boolean,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = opsRepository.saveCategory(categoryId, name, iconKey, imageKey, sortOrder, active)
+            _isBusy.value = false
+            res.onSuccess {
+                _messages.tryEmit("Category saved")
+                onDone()
+            }.onFailure { _messages.tryEmit(it.message ?: "Could not save category") }
+        }
+    }
+
+    fun deleteCategory(categoryId: String) {
+        viewModelScope.launch {
+            opsRepository.deleteCategory(categoryId)
+                .onSuccess { _messages.tryEmit("Category removed") }
+                .onFailure { _messages.tryEmit(it.message ?: "Could not remove category") }
+        }
+    }
+
     fun saveVendorProduct(
         productId: String?,
         name: String,
@@ -521,6 +610,7 @@ class BhogViewModel(
         templeOrigin: String,
         stockQty: Long,
         subscribable: Boolean,
+        active: Boolean = true,
         onDone: () -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -540,12 +630,25 @@ class BhogViewModel(
                 subscribable = subscribable,
                 vendorId = currentUserId,
                 vendorName = vendorName,
+                active = active,
             )
             _isBusy.value = false
             res.onSuccess {
                 _messages.tryEmit("Product saved to live catalog")
                 onDone()
             }.onFailure { _messages.tryEmit(it.message ?: "Could not save product") }
+        }
+    }
+
+    fun deleteProduct(productId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = opsRepository.deleteProduct(productId)
+            _isBusy.value = false
+            res.onSuccess {
+                _messages.tryEmit("Product deleted")
+                onDone()
+            }.onFailure { _messages.tryEmit(it.message ?: "Could not delete product") }
         }
     }
 
@@ -578,6 +681,32 @@ class BhogViewModel(
         }
     }
 
+    fun rescheduleOrder(order: Order, newSlot: String, note: String) {
+        viewModelScope.launch {
+            val agent = userProfile.value?.displayName ?: userDisplayName
+            opsRepository.rescheduleOrder(
+                order = order,
+                newSlot = newSlot,
+                etaLabel = "Rescheduled to $newSlot",
+                agentName = agent,
+                actorRole = currentRole.value,
+                note = note,
+            ).onSuccess {
+                _messages.tryEmit("Delivery rescheduled to $newSlot")
+            }.onFailure {
+                _messages.tryEmit(it.message ?: "Could not reschedule delivery")
+            }
+        }
+    }
+
+    fun creditCustomerWallet(targetUserId: String, amountPaise: Long, reason: String, orderId: String? = null) {
+        viewModelScope.launch {
+            opsRepository.creditCustomerWallet(targetUserId, amountPaise, reason, orderId)
+                .onSuccess { _messages.tryEmit("Wallet credit issued") }
+                .onFailure { _messages.tryEmit(it.message ?: "Could not credit wallet") }
+        }
+    }
+
     fun resolveTicket(ticket: SupportTicket, note: String, refundPaise: Long) {
         viewModelScope.launch {
             val agent = userProfile.value?.displayName ?: userDisplayName
@@ -591,8 +720,16 @@ class BhogViewModel(
     }
 
     fun updateUserRole(targetUid: String, newRole: UserRole) {
+        if (targetUid == currentUserId) {
+            _messages.tryEmit("Admin cannot change its own role. Use the role switchers to access all workspaces.")
+            return
+        }
+        if (newRole == UserRole.ADMIN) {
+            _messages.tryEmit("Admin role cannot be assigned from the dashboard.")
+            return
+        }
         viewModelScope.launch {
-            opsRepository.updateUserRole(targetUid, newRole)
+            opsRepository.updateUserRole(targetUid, newRole, currentUserId)
                 .onSuccess { _messages.tryEmit("Role updated to ${newRole.label}") }
                 .onFailure { _messages.tryEmit(it.message ?: "Could not update role") }
         }
