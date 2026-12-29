@@ -1,0 +1,6 @@
+{
+  "name": "Bhog",
+  "description": "Fresh morning flowers, pooja essentials, daily subscriptions, real-time order tracking, and multi-role devotional commerce.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

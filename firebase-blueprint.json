@@ -1,0 +1,230 @@
+{
+  "entities": {
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Global brand theme, banners, serviceable pincodes, and morning delivery slots managed from Admin dashboard.",
+      "type": "object",
+      "properties": {
+        "themePreset": { "type": "string", "enum": ["MARIGOLD_MAROON", "TULSI_CREAM", "KESARI_BLUE"] },
+        "shopName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "heroTitle": { "type": "string" },
+        "heroSubtitle": { "type": "string" },
+        "servicePincodes": { "type": "array" },
+        "deliverySlots": { "type": "array" },
+        "contactPhone": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set with FieldValue.serverTimestamp()" }
+      },
+      "required": ["themePreset", "shopName", "tagline", "heroTitle", "heroSubtitle", "servicePincodes", "deliverySlots", "contactPhone", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Editable storefront category.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "imageKey": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set with FieldValue.serverTimestamp()" }
+      },
+      "required": ["name", "iconKey", "imageKey", "sortOrder", "active", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Fresh flowers and pooja essentials with synonym keywords for typo-tolerant search.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "pricePaise": { "type": "integer" },
+        "unit": { "type": "string" },
+        "imageKey": { "type": "string" },
+        "keywords": { "type": "string" },
+        "templeOrigin": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "stockQty": { "type": "integer" },
+        "subscribable": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "categoryId", "categoryName", "pricePaise", "unit", "imageKey", "keywords", "templeOrigin", "vendorId", "vendorName", "stockQty", "subscribable", "active", "rating", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Bhog user profile with role and wallet balance in paise.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["CUSTOMER", "VENDOR", "DELIVERY", "SUPPORT", "ADMIN"] },
+        "walletBalancePaise": { "type": "integer" },
+        "activeAddressId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "email", "phone", "role", "walletBalancePaise", "createdAt", "updatedAt"]
+    },
+    "Address": {
+      "title": "Address",
+      "description": "Customer delivery address.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "flatLine": { "type": "string" },
+        "landmark": { "type": "string" },
+        "area": { "type": "string" },
+        "pincode": { "type": "string" },
+        "deliveryNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "flatLine", "area", "pincode", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable ledger entry for wallet top-ups, order payments, subscription debits, and refunds.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["TOPUP", "ORDER_PAYMENT", "SUBSCRIPTION_DEBIT", "REFUND"] },
+        "amountPaise": { "type": "integer" },
+        "balanceAfterPaise": { "type": "integer" },
+        "title": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "paymentRef": { "type": "string" },
+        "orderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "amountPaise", "balanceAfterPaise", "title", "paymentMethod", "paymentRef", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order or daily subscription delivery task with real-time status tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "addressText": { "type": "string" },
+        "area": { "type": "string" },
+        "pincode": { "type": "string" },
+        "slot": { "type": "string" },
+        "itemsSummary": { "type": "string" },
+        "itemCount": { "type": "integer" },
+        "subtotalPaise": { "type": "integer" },
+        "deliveryFeePaise": { "type": "integer" },
+        "totalPaise": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["WALLET", "UPI", "CARD", "NETBANKING"] },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "TEST_PAID", "PENDING", "REFUNDED"] },
+        "paymentRef": { "type": "string" },
+        "orderStatus": { "type": "string", "enum": ["PLACED", "CONFIRMED", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "FAILED"] },
+        "deliveryPartnerId": { "type": "string" },
+        "deliveryPartnerName": { "type": "string" },
+        "deliveryPartnerPhone": { "type": "string" },
+        "etaLabel": { "type": "string" },
+        "deliveryNote": { "type": "string" },
+        "rating": { "type": "integer" },
+        "sourceType": { "type": "string", "enum": ["ONCE", "SUBSCRIPTION"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerName", "customerPhone", "addressText", "area", "pincode", "slot", "itemsSummary", "itemCount", "subtotalPaise", "deliveryFeePaise", "totalPaise", "paymentMethod", "paymentStatus", "paymentRef", "orderStatus", "sourceType", "createdAt", "updatedAt"]
+    },
+    "OrderEvent": {
+      "title": "OrderEvent",
+      "description": "Immutable live tracking milestone event for an order.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "status": { "type": "string" },
+        "title": { "type": "string" },
+        "note": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "status", "title", "note", "actorName", "actorRole", "createdAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Recurring morning flower or pooja essential subscription.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "unit": { "type": "string" },
+        "imageKey": { "type": "string" },
+        "pricePaise": { "type": "integer" },
+        "quantity": { "type": "integer" },
+        "slot": { "type": "string" },
+        "area": { "type": "string" },
+        "addressText": { "type": "string" },
+        "pincode": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "CANCELLED"] },
+        "skippedDates": { "type": "array" },
+        "deliveredDates": { "type": "array" },
+        "startDate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "productName", "unit", "imageKey", "pricePaise", "quantity", "slot", "area", "addressText", "pincode", "status", "skippedDates", "deliveredDates", "startDate", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support ticket for missed/damaged deliveries, quality issues, or refunds.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "orderId": { "type": "string" },
+        "category": { "type": "string" },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED", "REFUNDED"] },
+        "resolutionNote": { "type": "string" },
+        "refundAmountPaise": { "type": "integer" },
+        "assignedAgentName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerName", "orderId", "category", "subject", "description", "status", "refundAmountPaise", "createdAt", "updatedAt"]
+    },
+    "WaitlistEntry": {
+      "title": "WaitlistEntry",
+      "description": "Area expansion request from customers outside served pincodes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "pincode": { "type": "string" },
+        "area": { "type": "string" },
+        "phone": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "pincode", "area", "phone", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/settings/{settingId}": { "schema": { "$ref": "#/entities/SiteSettings" }, "description": "Global Bhog brand theme & settings." },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/Category" }, "description": "Product categories." },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Storefront catalog products." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles & wallet balance." },
+    "/users/{userId}/addresses/{addressId}": { "schema": { "$ref": "#/entities/Address" }, "description": "Saved delivery addresses." },
+    "/users/{userId}/wallet_transactions/{txId}": { "schema": { "$ref": "#/entities/WalletTransaction" }, "description": "Wallet transaction ledger." },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Orders and daily morning delivery tasks." },
+    "/orders/{orderId}/events/{eventId}": { "schema": { "$ref": "#/entities/OrderEvent" }, "description": "Live tracking timeline events." },
+    "/subscriptions/{subId}": { "schema": { "$ref": "#/entities/Subscription" }, "description": "Recurring daily subscriptions." },
+    "/tickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support tickets & refunds." },
+    "/waitlist/{entryId}": { "schema": { "$ref": "#/entities/WaitlistEntry" }, "description": "Coming-soon pincode waitlist." }
+  }
+}

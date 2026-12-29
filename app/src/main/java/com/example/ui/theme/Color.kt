@@ -1,0 +1,57 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Preset 1: Marigold & Maroon (Bhog Proposal Default)
+val MarigoldPrimary = Color(0xFFE8731A)
+val MarigoldOnPrimary = Color(0xFFFFFFFF)
+val MarigoldPrimaryContainer = Color(0xFFFFE2C8)
+val MarigoldOnPrimaryContainer = Color(0xFF4A1E00)
+val MaroonSecondary = Color(0xFF7A1F3D)
+val MaroonOnSecondary = Color(0xFFFFFFFF)
+val MaroonSecondaryContainer = Color(0xFFFFD9E2)
+val MaroonOnSecondaryContainer = Color(0xFF3E001A)
+val CreamBackground = Color(0xFFFFF4E6)
+val CreamSurface = Color(0xFFFFFAF3)
+val CreamSurfaceVariant = Color(0xFFF4E4D1)
+val WarmInk = Color(0xFF2B2B2B)
+val WarmInkMuted = Color(0xFF6B5B53)
+val WarmOutline = Color(0xFFD6C0AD)
+
+// Preset 2: Tulsi Green & Cream
+val TulsiPrimary = Color(0xFF2E7D4F)
+val TulsiPrimaryContainer = Color(0xFFD2F0DC)
+val TulsiOnPrimaryContainer = Color(0xFF0A381D)
+val TulsiSecondary = Color(0xFFC9A227)
+val TulsiSecondaryContainer = Color(0xFFF8EBC0)
+val TulsiOnSecondaryContainer = Color(0xFF3D2E00)
+val TulsiBackground = Color(0xFFF7F3E8)
+val TulsiSurface = Color(0xFFFCF9F2)
+val TulsiSurfaceVariant = Color(0xFFEAE3D2)
+val TulsiInk = Color(0xFF1F2A24)
+val TulsiInkMuted = Color(0xFF56635B)
+val TulsiOutline = Color(0xFFCBC3B0)
+
+// Preset 3: Kesari & Deep Blue
+val KesariPrimary = Color(0xFFF28C28)
+val KesariPrimaryContainer = Color(0xFFFFE3C2)
+val KesariOnPrimaryContainer = Color(0xFF4B2400)
+val DeepBlueSecondary = Color(0xFF1F3A68)
+val DeepBlueSecondaryContainer = Color(0xFFD6E2F7)
+val DeepBlueOnSecondaryContainer = Color(0xFF091B3A)
+val KesariBackground = Color(0xFFFFF8EE)
+val KesariSurface = Color(0xFFFFFCF7)
+val KesariSurfaceVariant = Color(0xFFF2E6D6)
+val KesariInk = Color(0xFF22262E)
+val KesariInkMuted = Color(0xFF5C616B)
+val KesariOutline = Color(0xFFD2C7B9)
+
+// Semantic status tokens
+val StatusDelivered = Color(0xFF2E7D4F)
+val StatusDeliveredContainer = Color(0xFFD7F2E1)
+val StatusActive = Color(0xFFD97706)
+val StatusActiveContainer = Color(0xFFFEF0D4)
+val StatusSkipped = Color(0xFFB91C1C)
+val StatusSkippedContainer = Color(0xFFFDE2E2)
+val StatusInfo = Color(0xFF1F3A68)
+val StatusInfoContainer = Color(0xFFDCE6F7)
